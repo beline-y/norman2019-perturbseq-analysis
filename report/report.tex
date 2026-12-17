@@ -1,0 +1,256 @@
+% ---------------------------------------------------------------
+% BIOE C249 -- Final project report
+% CRISPRa Perturb-seq in K562 cells (Norman et al., 2019)
+%
+% Compile with:  tectonic report.tex
+% Figures are read from ../results/
+% Every number comes from the notebook run with N_COMPONENTS = 15.
+% ---------------------------------------------------------------
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{nosep,leftmargin=*}
+
+% Running header: author on the left, project on the right, page number below
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Beline Yuan}
+\fancyhead[R]{\small BIOE C249 $\cdot$ Final project}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Figures live in ../results/ ; the second path lets the file also compile
+% when the PNGs are uploaded next to the .tex (e.g. on Overleaf).
+\graphicspath{{../results/}{./}}
+
+% Red marker for things that still need the author's input
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO]} #1}}
+
+\title{\vspace{-1.4cm}\textbf{An analysis of the CRISPRa Perturb-seq screen of Norman \textit{et al.} (2019)}}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+\vspace{-1.6cm}
+
+% ===============================================================
+\section*{Introduction}
+Since the 2020 Nobel Prize awarded to Emmanuelle Charpentier and Jennifer
+Doudna for the CRISPR--Cas9 system, genome editing has developed quickly as a tool for
+precision medicine. Researchers now want to understand gene regulatory systems and the
+function of individual genes. This is what a Perturb-seq library allows: every cell receives one guide
+RNA from the pooled library, and that same cell then yields both the identity of its guide and
+its entire transcriptome. A single experiment therefore measures the transcriptome-wide
+consequence of hundreds of perturbations in parallel, which makes it possible to compare
+perturbations with one another instead of testing them one at a time. The paper of Norman
+\textit{et al.} (\textit{Science}, 2019; GEO accession GSE133344) used CRISPR activation
+(CRISPRa) to over-express hundreds of genes, alone and in pairs, in K562 erythroleukemia
+cells. This paper showed that the resulting profiles organize into differentiation programs and
+explains pair genetic interactions.
+
+This report applies techniques of preprocessing (filtering, normalization and principal
+component analysis) to the data used in this study, starting from the raw count matrix. Three
+questions drive the analysis.
+\textbf{(i)} How to clean this dataset?
+\textbf{(ii)} Do the gene programs annotated in Figure~2 of the paper re-emerge from our
+own profiles, and does unsupervised clustering find them without being told?
+\textbf{(iii)} Does a gene pair act as the sum of its two single perturbations, or do the two
+genes interact? We will study the \textit{CBL} and \textit{CNN1} interaction driving erythroid
+differentiation.
+
+% ===============================================================
+\section{Preprocessing: filtering, normalization and PCA}
+
+The raw GEO matrix holds \textbf{111{,}668 barcodes} $\times$ \textbf{33{,}694 genes}. Three
+per-cell metrics were computed from the raw counts: detected genes, library size, and the
+fraction of counts on the 13 mitochondrial (\texttt{MT-}) genes. These mitochondrial genes are
+a marker for cell rupture, as cytoplasmic mRNA leaks out while mitochondrial transcripts stay
+enclosed. Thresholds were read off the QC histograms: at least 2{,}300 detected genes, between
+5{,}000 and 25{,}000 UMIs, at most 14\,\% mitochondrial counts, genes seen in at least 3 cells,
+and perturbations covered by at least 50 cells.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.99\textwidth]{2_qc_thresholds.png}
+\caption{The three QC metrics before filtering, with the retained thresholds drawn as red
+dashed lines. The filter cascade left \textbf{77{,}158 cells (69.1\,\%) over 224
+perturbations}, of which 8{,}802 are controls.}
+\label{fig:qc}
+\end{figure}
+
+The cell QC filter removes 17\,\% of barcodes, which correspond to empty droplets and dying
+cells. The guide filter removes a further 13.5 percentage points, to keep only the cells with
+one unique known perturbation. For pairs, the two orderings \texttt{A\_B} and \texttt{B\_A}
+denote the same perturbation, which reduces 291 raw guide identities to 238 perturbations.
+After the minimum of a 50-cell floor, 224 perturbations remain, with a mean of 307 cells per
+non-control perturbation, which is comparable to the median of 273 reported in the paper. Raw
+counts were preserved in \texttt{adata.layers['counts']} before normalizing. Each cell was
+rescaled to the \textbf{median library size (13{,}865 UMIs)}.
+
+Each step removes something that would be confusing in a biology context. Empty and broken
+droplets contain mostly ambient RNA, which resembles the average of the whole population and
+would therefore pull every profile toward a common centre. Doublets can contain at the same
+time a perturbation A and a perturbation B, and would push the additivity test of Section~3
+toward the additive answer. The normalization step then rescales gene expression to a scale
+that can be compared between cells.
+
+\textbf{Feature selection and PCA.} PCA was run on the \textbf{1{,}000 highly variable genes},
+selected with the default \texttt{seurat} flavour on the log-normalized matrix, with
+\textbf{100 components computed}. The elbow plot (Figure~\ref{fig:pca}, left) offers no usable
+break: the variance ratio decays smoothly and the cumulative curve never reaches a plateau.
+Taking the elbow literally would suggest five to eight components, but a program carried by
+only a handful of the 224 perturbations contributes almost nothing to the global variance that
+PCA ranks its axes by, so such a cut would discard exactly the structure we are looking for.
+We keep \textbf{15 components}, past the steep part of the curve, as a compromise between
+minimizing the number of components while still preserving the data global variance
+(32.5\,\% of the variance). The PCA plots do not distinguish specific meaning for the leading
+components.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.44\textwidth]{4_pca_elbow.png}\hfill
+\includegraphics[width=0.50\textwidth]{4_pca_technical.png}
+\caption{\textbf{Left:} variance explained per PC and cumulative variance; neither curve
+has a plateau. \textbf{Right:} PC1--PC2 of 20{,}000 random cells coloured by
+\texttt{total\_counts}, \texttt{pct\_mito} and \texttt{gemgroup}. The eight lanes are
+thoroughly intermixed, so the leading components are not batch-driven.}
+\label{fig:pca}
+\end{figure}
+
+% ===============================================================
+\section{From cells to perturbations: UMAP, programs and clustering}
+
+The analysis runs at two levels. At \textbf{cell level}, a 15-nearest-neighbour graph was
+built on the 15 retained PCs. At \textbf{perturbation level}, the cells sharing a perturbation
+are averaged into one profile, giving a $\mathbf{224 \times 15}$ matrix, and each feature is
+z-scored against the control cells. The averaging is done on the PCs rather than in gene
+space, where the near-zero control variance of the silent CRISPRa targets would let the
+on-target activation dominate every distance. The resulting UMAP of the 224 profiles is in
+the section 5 of the notebook.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.7\textwidth]{6_perturbation_clusters.png}
+\caption{The same UMAP of perturbations coloured three ways: KMeans ($k = 5$), HDBSCAN, and
+the annotated programs. KMeans carves the dense central cloud into wedges; HDBSCAN leaves it
+as one cluster and isolates only the peripheral groups; the third panel shows the annotated
+points scattered around the periphery, which is why both global scores are low.}
+\label{fig:clusters}
+\end{figure}
+
+\texttt{GENE\_PROGRAMS} is a manual annotation read off Figure~2B of the paper. Two
+perturbations driving the same program should point in the same \emph{direction}. We measured
+the mean pairwise cosine between the members of each program and compared it with 20{,}000
+random sets of single-gene perturbations of the same size.
+
+\begin{center}\footnotesize
+\begin{tabular}{llrrrr}
+\toprule
+\textbf{Program} & \textbf{members} & \textbf{n} & \textbf{mean cosine} & \textbf{random sets} & \textbf{p}\\
+\midrule
+Erythroid             & CBL, CNN1, PTPN12, ZBTB25, UBASH3B & 5 & $+0.895$ & $+0.158$ & $<0.001$\\
+Megakaryocyte         & MAPK1, ETS2, COL1A1, COL2A1        & 4 & $+0.628$ & $+0.160$ & $0.008$\\
+Granulocyte/Apoptosis & CEBPE, CEBPA, CEBPB, SPI1          & 4 & $+0.780$ & $+0.160$ & $<0.001$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Every gene's closest centroid is its own program. The three programs are mutually
+distinguishable and the erythroid axis points away from the other two; megakaryocyte and
+granulocyte stay partly aligned and are the pair most easily confused.
+
+\textbf{Unsupervised clustering.}
+KMeans ($k = 5$) and HDBSCAN (\texttt{min\_cluster\_size} $= 4$) were run on the same
+$224 \times 15$ profiles. The three partitions seem to barely agree. The annotation covers
+only 13 of the 224 perturbations; the other 211 carry the labels ``pair'' or ``other single'',
+which are not biological categories. We should find all the genes corresponding to the three
+programs and rerun the analysis, but the paper did not state clearly all the genes. KMeans
+produces a complete partition, which matches the shape of the annotation itself and lets it
+score reasonably. HDBSCAN, faced with one dense cloud of weak perturbations and a thin shell
+of strong ones, produces an almost constant labelling instead. The near-zero global scores are
+therefore evidence about the geometry of the data, not evidence that the programs are absent.
+
+% ===============================================================
+\section{CBL, CNN1 and their combination}
+
+The pair was compared against control using 486 \textit{CBL} cells, 567 \textit{CNN1}
+cells, 191 \textit{CBL\_CNN1} cells and 8{,}802 controls.
+Each guide activates its own target and nothing else. CBL rises only where it is targeted
+(LFC 0.32 in CBL, 0.29 in the pair, 0.00 in CNN1) and CNN1 likewise (1.24 in CNN1, 1.18 in the
+pair, 0.00 in CBL). The pair result is close to being additive. Across all 1{,}003 compared
+genes the observed pair LFC regressed on the additive prediction gives a \textbf{slope
+$= 0.979$}. None of the three perturbed populations forms an island, but the pair panel shows
+a mild shift toward one side of the cloud that seems to be the addition of the shift of both
+the genes individually compared to control. This matches the geometry of the profiles:
+$\cos(\mathrm{CBL}, \mathrm{CNN1}) = +0.890$, so the two singles push the cell along
+nearly the same axis, and the pair is close to their vector sum (norm 5.00 observed
+against 4.85 predicted).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.99\textwidth]{7_CBL_CNN1_umap.png}
+\caption{The four conditions located on the cell-level UMAP, each panel highlighting in red
+the cells carrying that perturbation against all others in grey.}
+\label{fig:cblumap}
+\end{figure}
+
+Across the 1{,}003 compared genes, those that depart from the additive prediction are almost
+all erythroid effectors, and they depart upward,
+which means the pair induces them more strongly than additivity predicts: HBA2 ($+0.550$),
+ALAS2 ($+0.419$), HBG1 ($+0.367$) and HBA1 ($+0.361$). This is a local synergy on the mature
+erythroid program, on top of an otherwise additive response.
+
+Norman \textit{et al.} themselves call CBL/CNN1 ``an unexpected synergy \dots driving
+erythroid differentiation'', which at first sight contradicts the additivity found here. The
+two statements are compatible once the phenotypes are separated: their synergy comes from the
+\emph{growth} interaction map (GI score $-11.9$, a negative score marking synthetic
+sick/lethal in their convention), so it is a fitness phenotype. At the \emph{transcriptional}
+level, their own model agrees with ours: fitting each double perturbation as a linear
+combination $c_1 s_1 + c_2 s_2$ of its singles, they report \textbf{$c_1 = 1.24$,
+$c_2 = 0.8$} for this pair, a sum of 2.04 against 2.00 for strict additivity, a mean of 1.02
+against the slope of 0.979 found here. Their model explains 71\,\% of the variance on average,
+which is a good fit for transcriptome-wide data, so additivity is the rule in their dataset
+as well.
+
+An unbiased differential expression test of the pair against 2{,}000
+subsampled control cells gives a coherent erythroid signature: HBZ ($t = 27.4$), HBG2
+(22.7), ALAS2 (22.0), PRSS57 ($-21.9$, the strongest decrease), SLC25A37 (20.7), CNN1
+(19.3), BLVRB (18.9) and HBA1 (18.1). CNN1 at rank 6 is the expected CRISPRa on-target
+signal. The response is bidirectional, with 31 of the top 50 genes decreasing, and no
+megakaryocyte marker reaches the top 20. \textbf{This list reproduces the paper's
+Figure~3C}: 20 of its 30 genes appear in our top 30, and 11 of the 12 strongest hits match
+(the twelfth being CNN1 itself).
+
+% ===============================================================
+\section*{Conclusion}
+
+The preprocessing with filtration, normalization and PCA kept a little over two thirds of the
+barcodes on transcriptome quality and guide assignment. This project showed that the three
+programs underlined (erythroid, megakaryocyte, granulocyte/apoptosis) are significantly more
+coherent than chance and are distinguishable, as they have distanced centroids, but the list
+of genes should be extended. The \textbf{CBL\,+\,CNN1 interaction} proved additive at the
+transcriptional level, with a coherent set of erythroid effectors exceeding additivity, and
+this reconciles with the paper once its growth-based synergy is distinguished from a
+transcriptional one.
+
+However, it was difficult to find patterns among the UMAP and the clustering, for two
+reasons. \textbf{First, the variance covered by the principal components.} The elbow plot did
+not show a defensible cut, and the retained components cover only a third of it, so some
+biologically meaningful components may have been lost. \textbf{Second, the clustering did not
+produce clear regions:} no convincing partition of the 224 perturbations emerged across
+KMeans, HDBSCAN and the perturbation groups. 
+Finally, the analysis should be extended to every program rather than the three annotated here. The choice of 15 components of the PCA should be reconsidered for another method of dimension reduction as it does not contain enough global variance.
+
+\end{document}

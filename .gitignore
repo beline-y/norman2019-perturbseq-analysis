@@ -1,0 +1,23 @@
+# Data (GEO files and .h5ad copies are large)
+data/
+GSE133344_*.gz
+*.h5ad
+
+# Outputs
+results/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Python
+.venv/
+__pycache__/
+
+# macOS
+.DS_Store
+
+# Notebook backups
+*.ipynb.bak-*
+
+# Published article (not ours to redistribute; see the DOI in README.md)
+Norman.pdf
